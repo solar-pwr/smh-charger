@@ -59,13 +59,13 @@ extern "C" {
 #define DSP28_DIVSEL   2      // Enable /2 for SYSCLKOUT
 //#define DSP28_DIVSEL   3      // Enable /1 for SYSCLKOUT
 
-#define DSP28_PLLCR   12    //Uncomment for 60 MHz devs [60 MHz=(10MHz * 12)/2]
+//#define DSP28_PLLCR   12    //Uncomment for 60 MHz devs [60 MHz=(10MHz * 12)/2]
 //#define DSP28_PLLCR   11
 //#define DSP28_PLLCR   10
 //#define DSP28_PLLCR    9
 //#define DSP28_PLLCR    8  //Uncomment for 40 MHz devs [40 MHz=(10MHz * 8)/2]
 //#define DSP28_PLLCR    7
-//#define DSP28_PLLCR    6
+#define DSP28_PLLCR    6
 //#define DSP28_PLLCR    5
 //#define DSP28_PLLCR    4
 //#define DSP28_PLLCR    3

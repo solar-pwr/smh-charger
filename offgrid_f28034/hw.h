@@ -42,10 +42,10 @@
 #define ADC_ICTL AdcResult.ADCRESULT12
 #define ADC_KEY AdcResult.ADCRESULT13
 #define ADC_VPV AdcResult.ADCRESULT14
-#define ADC_IPC AdcResult.ADCRESULT15
+#define ADC_IPV AdcResult.ADCRESULT15
 
 #define PERIOD 1200 // orig: 1562
-#define FAN_PERIOD 2999
+#define FAN_PERIOD 5999
 
 const _iq dcdcRatio = _IQ(7.5);
 const _iq vInvFactor = _IQ((665.0 * 4 + 10.0) / 8.66 * 3.3 / 4096.0); // 0.2484 (orig: 2.4897 / 10)
@@ -60,9 +60,7 @@ const _iq vInvDcFactor = _IQ(1.0 / 7.8 * 3.3 / 4096.0); // quite inaccurate in I
 //const _iq ivComp = _IQ(0.00002 * 50.0 * PERIOD / 3); // output capacitor power factor compensation
 
 const _iq iMaxDcdcShutdown = _IQ(0.5); // maximum current allowed when shutting down the DC/DC converter
-//const int16_t iInvRawLimit = 500; // 22A - PWM will turn off if this is exceeded
 const int16_t iInvRawLimit = 800; // 36A - PWM will turn off if this is exceeded
-//const int16_t iInvRawLimit = 1005; // 45A - PWM will turn off if this is exceeded
 const _iq iDcdcLimit = _IQ(20.0); // 20A
 
 void delay(uint32_t cycles) {
@@ -222,7 +220,13 @@ void comSetup() {
 
 	comSetBaud(9600);
 
-	LinaRegs.SCIGCR1.bit.SWnRST = 1;  // bring out of software reset
+	GpioCtrlRegs.GPAPUD.bit.GPIO22 = 0;	// TX pullup
+	GpioCtrlRegs.GPAPUD.bit.GPIO23 = 0;	// RX pullup
+	GpioCtrlRegs.GPAQSEL2.bit.GPIO23 = 3;	// RX asynch input
+	GpioCtrlRegs.GPAMUX2.bit.GPIO22 = 3;	// GPIO22 = TX
+	GpioCtrlRegs.GPAMUX2.bit.GPIO23 = 3;	// GPIO23 = RX
+	
+	LinaRegs.SCIGCR1.bit.SWnRST = 1; 	// bring out of software reset
 
 	EDIS;
 }
@@ -243,7 +247,7 @@ void epwmSetup() {
 	// bit 5-4: SYNCOSEL; 01 = EPWMxSYNCO at zero, 11 = disable EPWMxSYNCO
 	// bit 3: PRDLD = 0; use shadow register
 	// bit 2: PHSEN; 1 = use EPWMxSYNCI, load from TBCTR from TBPHS
-	// bit 0-1: CTRMODE; 00 = up, 01 = down, 11 = up-down
+	// bit 0-1: CTRMODE; 00 = up, 01 = down, 10 = up-down
 
 	// inv L
 	EPwm1Regs.TBCTL.all = 0x6012; // L: up-down count, EPWM1SYNCO
@@ -259,7 +263,7 @@ void epwmSetup() {
 	EPwm1Regs.AQSFRC.all = 0x002d; // clear output A & B
 
 	// inv N
-	EPwm2Regs.TBCTL.all = 0x60a6; // N: up-down count, PHSEN (from EPWM1SYNCO)
+	EPwm2Regs.TBCTL.all = 0x6036; // N: up-down count, PHSEN (from EPWM1SYNCO)
 	EPwm2Regs.TBCTR = 0;
 	EPwm2Regs.TBPHS.all = 0;
 	EPwm2Regs.TBPRD = PERIOD;
@@ -270,7 +274,7 @@ void epwmSetup() {
 	EPwm2Regs.AQSFRC.all = 0x002d; // clear output A & B
 
 	// charging buck
-	EPwm3Regs.TBCTL.all = 0x40a1; // buck - down count
+	EPwm3Regs.TBCTL.all = 0x4031; // buck - down count
 	EPwm3Regs.TBCTR = PERIOD;
 	EPwm3Regs.TBPHS.all = 0;
 	EPwm3Regs.TBPRD = PERIOD;
@@ -279,7 +283,7 @@ void epwmSetup() {
 	EPwm3Regs.AQSFRC.all = 0x002d; // clear output A & B
 
 	// EPWM5A = MPPT boost
-	EPwm5Regs.TBCTL.all = 0x60a2; // up-down count
+	EPwm5Regs.TBCTL.all = 0x6032; // up-down count
 	EPwm5Regs.TBCTR = 0;
 	EPwm5Regs.TBPHS.all = 0;
 	EPwm5Regs.TBPRD = PERIOD;
@@ -290,7 +294,7 @@ void epwmSetup() {
 	// EPWM6B = beep
 
 	// EPWM7B = fan
-	EPwm7Regs.TBCTL.all = 0x40a1;
+	EPwm7Regs.TBCTL.all = 0x8031;
 	EPwm7Regs.TBCTR = 0;
 	EPwm7Regs.TBPRD = FAN_PERIOD;
 	EPwm7Regs.AQCTLB.all = 0x0409;
@@ -340,7 +344,7 @@ void adcSetup() {
 	asm (" NOP");
 	asm (" NOP");
 	AdcRegs.ADCCTL1.all = 0x40e4; // power on, INPUTPULSEPOS = 1
-	AdcRegs.ADCCTL2.all = 0x0002; // ADCCLK = SYSCLK, ADCNONOVERLAP = 1;
+	AdcRegs.ADCCTL2.all = 0x0003; // ADCCLK = SYSCLK, ADCNONOVERLAP = 1;
 //	AdcRegs.SOCPRICTL.all = 0x0010; // reset
 //	AdcRegs.SOCPRICTL.all = 0x0400; // reset, RRPOINTER = 0x20
 	AdcRegs.ADCINTSOCSEL1.all = 0x0000;
@@ -382,19 +386,19 @@ inline void buckPwmOff() {
 
 inline void pfcSetPwm(int16_t invPwm) {
 	if (invPwm >= 0) {
-		EPwm1Regs.CMPB = PERIOD;
-		EPwm1Regs.CMPA.half.CMPA = PERIOD - invPwm;
-
 		// To switch N or not to switch N ? Not sure if there's
 		// any difference. Current goes through the diode anyways.
+		EPwm1Regs.CMPB = PERIOD;
 		EPwm2Regs.CMPB = PERIOD;
+
+		EPwm1Regs.CMPA.half.CMPA = PERIOD - invPwm;
 		EPwm2Regs.CMPA.half.CMPA = PERIOD - invPwm;
 	} else {
 		EPwm1Regs.CMPA.half.CMPA = PERIOD;
-		EPwm1Regs.CMPB = PERIOD + invPwm;
+		EPwm2Regs.CMPA.half.CMPA = PERIOD;
 
-		EPwm2Regs.CMPB = PERIOD;
-		EPwm2Regs.CMPA.half.CMPA = PERIOD - invPwm;
+		EPwm1Regs.CMPB = PERIOD + invPwm;
+		EPwm2Regs.CMPB = PERIOD + invPwm;
 	}
 }
 
@@ -425,7 +429,7 @@ void lcdSend(uint16_t bits, uint16_t data) {
 	lcdCsOn();
 	delay(60);
 	do {
-		GpioDataRegs.GPACLEAR.bit.GPIO20 = 1; // set CLK
+		GpioDataRegs.GPACLEAR.bit.GPIO20 = 1; // clear CLK
 		if (data & (1 << (bits - 1)))
 			GpioDataRegs.GPASET.bit.GPIO13 = 1;
 		else

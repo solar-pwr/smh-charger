@@ -114,7 +114,7 @@ volatile _iq iErr0 = 0;
 volatile _iq iErr1 = 0;
 volatile _iq iErr2 = 0;
 volatile _iq pfcPwm;
-volatile _iq pfcTune = 0;
+volatile _iq pfcAdj = 0;
 volatile uint16_t pfcPause = 0;
 volatile uint16_t sc = 0;
 volatile uint16_t scTot = 0;
@@ -151,9 +151,9 @@ _iq iChargeReq = 0;
 _iq iChargeErr0 = 0;
 _iq iChargeErr1 = 0;
 _iq iChargeErr2 = 0;
-_iq iChargeSet = _IQ(50.0);
-_iq vBatAcStart = _IQ(53.0);
-_iq vBatAcStop = _IQ(55.5);
+_iq iChargeSet = _IQ(65.0);
+_iq vBatAcStart = _IQ(52.5);
+_iq vBatAcStop = _IQ(56.0);
 _iq acChargeKp = 30; // 30/65536
 _iq acChargeKi = 30; // 30/65536
 _iq acChargeKd = 15; // 15/65536
@@ -216,7 +216,7 @@ uint16_t vram[8];
 
 // DEBUG
 volatile int16_t snapReady, snapIdx, snapVInv, snapIInv, snapIInv1, snapVInv1, snapICth, snapICtl;
-volatile int16_t snapIDcdc, snapPwm, snapVBus, snapIvRatio, snapVBat, snapIInvReq, snapPfcTune;
+volatile int16_t snapIDcdc, snapPwm, snapVBus, snapIvRatio, snapVBat, snapIInvReq, snappfcAdj;
 
 volatile _iq faultDcdcEma, faultIInv, faultIvRatio;
 volatile uint16_t faultPwm;
@@ -346,17 +346,17 @@ __interrupt void adcIsr() {
 		iErr1 = iErr0;
 		iErr0 = _IQabs(iInvReq) - _IQabs(iInv);
 		
-		pfcTune += (
+		pfcAdj += (
 			_IQmpy(iErr0 - iErr1, pfcKp) + 
 			_IQmpy(iErr0, pfcKi) + 
 			_IQmpy(iErr0 - (iErr1 << 1) + iErr2, pfcKd)) >> 8;
 
-		pfcTune = _IQsat(pfcTune, _IQ(1.5), 0);
+		pfcAdj = _IQsat(pfcAdj, _IQ(1.5), 0);
 
 		// PERIOD * (1.02 - vInv / vBus)
 		// Don't ask me why 1.02. It just shows better results than just 1 :)
 		pfcPwm = _IQmpy(_IQ(PERIOD), (_IQ(1.02) - _IQdiv(_IQabs(vInv), vBus)));
-		pfcPwm = _IQsat(_IQmpy(pfcPwm, pfcTune), pfcPwmMax, 0);
+		pfcPwm = _IQsat(_IQmpy(pfcPwm, pfcAdj), pfcPwmMax, 0);
 
 		if (vInv < 0)
 			pfcSetPwm(_IQint(pfcPwm));
@@ -378,7 +378,7 @@ __interrupt void adcIsr() {
 		snapIDcdc = iDcdcRaw;
 		snapVBat = ADC_VBAT;
 		snapIInvReq = iInvReq >> 8;
-		snapPfcTune = pfcTune >> 8;
+		snappfcAdj = pfcAdj >> 8;
 		snapReady = 1;
 	}
 
@@ -752,7 +752,7 @@ void vramTask() {
 		iqTo3dig(0, vInvRms);
 		break;
 	case LCDLEFT_FINV:
-		iqTo3dig(0, _IQmpy(angleStep >> 12, _IQ(60000000.0 / PI / 4.0 / PERIOD)));
+		iqTo3dig(0, _IQmpy(angleStep >> 12, _IQ(DSP_CLK / PI / 4.0 / PERIOD)));
 		break;
 	case LCDLEFT_VBUS:
 		iqTo3dig(0, vBusEma);
@@ -914,7 +914,7 @@ void pfcTask() {
 	} else {
 		pfcRun = 0;
 		ivRatio = 0;
-		pfcTune = 0;
+		pfcAdj = 0;
 		dcdcReq = 0;
 		gridRelayReq = 0;
 	}
@@ -963,8 +963,8 @@ void acChargeTask() {
 	}
 
 	iChargeReq = _IQrsmpy(vBatAcStop - vBat, iChargeSet);
-	iChargeReq = _IQrsmpy(iChargeReq, _IQ(10.0)); // current slope starts 0.1V below charging voltage
-	iChargeReq = _IQsat(iChargeReq, iChargeSet, _IQdiv4(iChargeSet)); // minimum quarter charging current
+	iChargeReq = _IQrsmpy(iChargeReq, _IQ(20.0)); // current slope starts 0.05V below target voltage
+	iChargeReq = _IQsat(iChargeReq, iChargeSet, _IQdiv2(iChargeSet)); // minimum half charging current
 
 	iChargeErr2 = iChargeErr1;
 	iChargeErr1 = iChargeErr0;
@@ -981,7 +981,7 @@ void acChargeTask() {
 		ivRatio = ivRatioTmp;
 	} else {
 		ivRatio = 0;
-		pfcTune = 0;
+		pfcAdj = 0;
 		pfcPause--;
 	}
 	EINT;
@@ -1199,7 +1199,7 @@ void acChargeMode() {
 		comTx(';');
 		comPrintInt(snapIInvReq);
 		comTx(';');
-		comPrintInt(snapPfcTune);
+		comPrintInt(snappfcAdj);
 		comTx(13);
 		comTx(10);
 		DINT;
@@ -1212,19 +1212,28 @@ void acChargeMode() {
 
 void main() {
 	// C2000Ware device support functions BEGIN
+	DisableDog();
 	memcpy(	(uint16_t *)&RamfuncsRunStart,
 		(uint16_t *)&RamfuncsLoadStart,
 		(unsigned long)&RamfuncsLoadSize);
-	InitSysCtrl();
+	EALLOW;
+	SysCtrlRegs.PCLKCR0.bit.ADCENCLK = 1;
+	(*Device_cal)();
+	SysCtrlRegs.PCLKCR0.bit.ADCENCLK = 0;
+	EDIS;
+
+	XtalOscSel();
+	InitPll(6, 2); // 20Mhz * 6 / 2 = 60Mhz
+	InitPeripheralClocks();
+
 	CsmUnlock();
 	InitFlash();
 
-	DINT;
 	InitPieCtrl();
 	IER = 0x0000;
 	IFR = 0x0000;
 	InitPieVectTable();
-	InitLinaGpio();
+
 	InitAdc();
 	AdcOffsetSelfCal();
 	// C2000Ware device support functions END
@@ -1235,8 +1244,8 @@ void main() {
 
 	EALLOW;
 	PieVectTable.ADCINT1 = &adcIsr;
-	PieCtrlRegs.PIEIFR1.bit.INTx1 = 0;
-	PieCtrlRegs.PIEIER1.bit.INTx1 = 1;
+	PieCtrlRegs.PIEIFR1.all = 0;
+	PieCtrlRegs.PIEIER1.all = 1;
 	IER |= M_INT1;
 	EINT;
 	ERTM;

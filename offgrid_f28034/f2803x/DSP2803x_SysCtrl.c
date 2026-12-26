@@ -98,7 +98,7 @@ InitSysCtrl(void)
     // Select Internal Oscillator 1 as Clock Source (default), and turn off
     // all unused clocks to conserve power.
     //
-    IntOsc1Sel();
+    XtalOscSel();
 
     //
     // Initialize the PLL control: PLLCR and CLKINDIV
