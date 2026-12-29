@@ -208,11 +208,33 @@ uint16_t gridRelayWait = 0;
 uint16_t gridRelaySts = 0;
 uint16_t gridRelayReq = 0;
 
+// ===== LCD =====
+const uint16_t lcdCmds[][2] = {
+	{ 12, 0x852 }, // bias & commons
+	{ 12, 0x830 }, // rc oscillator
+	{ 12, 0x80a }, // wdt disable
+	{ 12, 0x80c }, // 0x08? timer enable/disable
+	{ 12, 0x802 }, // turn on system oscillator
+	{ 12, 0x806 }, // LCD on
+	{ 13, 0x1400 } // VRAM data
+};
+uint16_t lcdCmd = 0;
+uint16_t lcdRdy = 1;
+uint16_t lcdTxBits, lcdTxData;
+uint16_t lcdVramIdx = 0;
+uint16_t lcdStep = 0;
+// ===== =====
+
 uint16_t acStartCnt = 0, acStopCnt = 0;
 
 uint16_t buckPwm = 0;
 
 uint16_t vram[8];
+
+// ===== COM port =====
+uint16_t comTxBuf[0x40];
+uint16_t comTxBufFirst = 0;
+uint16_t comTxBufLast = 0;
 
 // DEBUG
 volatile int16_t snapReady, snapIdx, snapVInv, snapIInv, snapIInv1, snapVInv1, snapICth, snapICtl;
@@ -446,22 +468,33 @@ uint16_t intToHex(uint16_t value) {
 		return value + 'A' - 10;
 }
 
+void comTxBufAdd(uint16_t c) {
+	if (((comTxBufLast + 1) & 0x3f) != comTxBufFirst) {
+		comTxBufLast = (comTxBufLast + 1) & 0x3f;
+		comTxBuf[comTxBufLast] = c;
+	}
+}
+
+inline uint16_t comTxBufEmpty() {
+	return comTxBufFirst == comTxBufLast;
+}
+
 void comPrintInt(int16_t word) {
 	if (word < 0) {
-		comTx('-');
+		comTxBufAdd('-');
 		word = -word;
 	}
-	comTx('0' + (word / 1000 % 10));
-	comTx('0' + (word / 100 % 10));
-	comTx('0' + (word / 10 % 10));
-	comTx('0' + (word % 10));
+	comTxBufAdd('0' + (word / 1000 % 10));
+	comTxBufAdd('0' + (word / 100 % 10));
+	comTxBufAdd('0' + (word / 10 % 10));
+	comTxBufAdd('0' + (word % 10));
 }
 
 void comPrintWord(uint16_t word) {
-	comTx(intToHex(word >> 12));
-	comTx(intToHex(word >> 8));
-	comTx(intToHex(word >> 4));
-	comTx(intToHex(word));
+	comTxBufAdd(intToHex(word >> 12));
+	comTxBufAdd(intToHex(word >> 8));
+	comTxBufAdd(intToHex(word >> 4));
+	comTxBufAdd(intToHex(word));
 }
 
 void comPrintIQ(char* format, _iq num) {
@@ -471,7 +504,14 @@ void comPrintIQ(char* format, _iq num) {
 	_IQtoa(buf, format, num);
 	for (i = 0; i < 32; i++) {
 		if (buf[i] == 0) break;
-		comTx(buf[i]);
+		comTxBufAdd(buf[i]);
+	}
+}
+
+void comTask() {
+	if (!comTxBufEmpty() && comTxRdy()) {
+		comTxBufFirst = (comTxBufFirst + 1) & 0x3f;
+		comTx(comTxBuf[comTxBufFirst]);
 	}
 }
 
@@ -837,16 +877,44 @@ void vramTask() {
 }
 
 void lcdTask() {
-	uint16_t i;
+	if (lcdRdy) {
+		lcdStep = 0;
+		lcdTxBits = lcdCmds[lcdCmd][0];
+		lcdTxData = lcdCmds[lcdCmd][1];
+		if (lcdCmd < 6) {
+			lcdCmd++;
+		} else {
+			lcdTxData |= lcdVramIdx << 4;
+			lcdTxData |= vram[lcdVramIdx >> 2] >> ((lcdVramIdx & 3) << 2) & 0xf;
+			lcdVramIdx = (lcdVramIdx + 1) & 0x1f;
+		}
+		lcdRdy = 0;
+	}
 
-	lcdSend(12, 0x852); // bias & commons
-	lcdSend(12, 0x830); // rc oscillator
-	lcdSend(12, 0x80a); // wdt disable
-	lcdSend(12, 0x80c); // 0x08? timer enable/disable
-	lcdSend(12, 0x802); // turn on system oscillator
-	lcdSend(12, 0x806); // LCD on
-	for (i = 0; i < 32; i++) {
-		lcdSend(13, 0x1400 | (i << 4) | ((vram[i >> 2] >> ((i & 3) << 2) & 0xf)));
+	switch (lcdStep) {
+	case 0:
+		lcdCsOn();
+		lcdStep = 1;
+		break;
+	case 1:
+		lcdClkDown();
+		if (lcdTxData & (1 << (lcdTxBits - 1)))
+			lcdDataUp();
+		else
+			lcdDataDown();
+		lcdStep = 2;
+		break;
+	case 2:
+		lcdClkUp();
+		if (lcdTxBits--)
+			lcdStep = 1;
+		else
+			lcdStep = 3;
+		break;
+	case 3:
+		lcdCsOff();
+		lcdRdy = 1;
+		break;
 	}
 }
 
@@ -1022,8 +1090,12 @@ void powerSwTask() {
 			timShutdown = timInv;
 			pfcRun = 0;
 			pfcPwmOff();
+			softStartOff();
+			while (timInv - timShutdown < 38400);
+			dcdcOff();
 			while (timInv - timShutdown < 38400);
 			smpsOff();
+			while (1);
 		}
 	}
 }
@@ -1187,21 +1259,22 @@ void acChargeMode() {
 	lcdTask();
 	dcdcTask();
 	tempCheck();
+	comTask();
 	
-	if (snapReady) {
+	if (snapReady && comTxBufEmpty()) {
 		comPrintInt(snapIdx);
-		comTx(';');
+		comTxBufAdd(';');
 		comPrintInt(snapVInv);
-		comTx(';');
+		comTxBufAdd(';');
 		comPrintInt(snapIInv);
-		comTx(';');
+		comTxBufAdd(';');
 		comPrintInt(snapPwm);
-		comTx(';');
+		comTxBufAdd(';');
 		comPrintInt(snapIInvReq);
-		comTx(';');
+		comTxBufAdd(';');
 		comPrintInt(snappfcAdj);
-		comTx(13);
-		comTx(10);
+		comTxBufAdd(13);
+		comTxBufAdd(10);
 		DINT;
 		snapIdx++;
 		if (snapIdx >= invPeriod) snapIdx = 0;

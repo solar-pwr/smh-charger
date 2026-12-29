@@ -157,6 +157,7 @@ void gpioSetup() {
 	fan2on();
 	fan3on();
 	GpioDataRegs.GPASET.bit.GPIO15 = 1; // backlight ON
+	GpioDataRegs.GPBSET.bit.GPIO34 = 1; // display chip select
 
 	// GPIO6 = SG3525 on
 	// GPIO12 = output relay
@@ -326,6 +327,10 @@ void comTx(uint16_t data)
 	LinaRegs.SCITD = data;
 }
 
+inline uint16_t comTxRdy() {
+	return LinaRegs.SCIFLR.bit.TXRDY;
+}
+
 uint16_t comRx() {
 	while(LinaRegs.SCIFLR.bit.RXRDY == 0);
 		return LinaRegs.SCIRD;
@@ -425,21 +430,20 @@ void lcdCsOff() {
 	GpioDataRegs.GPASET.bit.GPIO20 = 1; // set CLK
 }
 
-void lcdSend(uint16_t bits, uint16_t data) {
-	lcdCsOn();
-	delay(60);
-	do {
-		GpioDataRegs.GPACLEAR.bit.GPIO20 = 1; // clear CLK
-		if (data & (1 << (bits - 1)))
-			GpioDataRegs.GPASET.bit.GPIO13 = 1;
-		else
-			GpioDataRegs.GPACLEAR.bit.GPIO13 = 1;
-		delay(20);
-		GpioDataRegs.GPASET.bit.GPIO20 = 1; // set CLK
-		delay(30);
-	} while (--bits);
-	delay(120);
-	lcdCsOff();
+void lcdClkUp() {
+	GpioDataRegs.GPASET.bit.GPIO20 = 1;
+}
+
+void lcdClkDown() {
+	GpioDataRegs.GPACLEAR.bit.GPIO20 = 1;
+}
+
+void lcdDataUp() {
+	GpioDataRegs.GPASET.bit.GPIO13 = 1;
+}
+
+void lcdDataDown() {
+	GpioDataRegs.GPACLEAR.bit.GPIO13 = 1;
 }
 
 #endif
