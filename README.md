@@ -14,3 +14,7 @@ Also uses:
 - [C2000Ware header files and libraries from Texas Instruments](https://github.com/TexasInstruments/c2000ware-core-sdk/)
 - IQmath library from Texas Instruments (TMS320F28034 does not have a FPU)
 - [Velocity form PID algorithm](https://literature.rockwellautomation.com/idc/groups/literature/documents/wp/logix-wp008_-en-p.pdf)
+
+## News
+
+**2026-12-29** - SMG-II-11KW version added. **Not tested yet!**
